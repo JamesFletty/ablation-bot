@@ -1,0 +1,22 @@
+# Optional Render Blueprint. You can also create a Free Web Service in the dashboard
+# and point it at this repo (Docker runtime) without using the blueprint.
+services:
+  - type: web
+    name: ablation-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_USERS
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: HERMES_AUTH_JSON_B64
+        sync: false
+      # Optional; entrypoint derives https://$RENDER_EXTERNAL_HOSTNAME/telegram if unset
+      - key: TELEGRAM_WEBHOOK_URL
+        sync: false

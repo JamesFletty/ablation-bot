@@ -1,0 +1,32 @@
+# Render environment variable NAMES for @Ablation_bot
+# Paste values with /workspace/hermes-render/print-env-values.sh (do not commit values).
+#
+# Required:
+TELEGRAM_BOT_TOKEN
+TELEGRAM_ALLOWED_USERS
+TELEGRAM_WEBHOOK_SECRET
+OPENROUTER_API_KEY
+HERMES_AUTH_JSON_B64
+#
+# Optional (entrypoint builds this from RENDER_EXTERNAL_URL if unset):
+TELEGRAM_WEBHOOK_URL
+#
+# Set automatically by Render (do not add these yourself):
+#   PORT
+#   RENDER_EXTERNAL_URL
+#   RENDER_EXTERNAL_HOSTNAME
+#
+# Optional overrides:
+#   HERMES_INTERNAL_PORT   (default 8081; Hermes webhook listen port, not public)
+#   TELEGRAM_WEBHOOK_HOST  (default 127.0.0.1)
+#   HERMES_CONFIG_B64      (replace the baked config.yaml)
+#   MALLOC_ARENA_MAX       (default 2)
+#
+# Notes:
+# - Never put these values in the GitHub repo or Dockerfile.
+# - TELEGRAM_WEBHOOK_SECRET: openssl rand -hex 32 (the print script will reuse or create one).
+# - HERMES_AUTH_JSON_B64: base64 of ~/.hermes/auth.json (Codex OAuth). If Codex login
+#   expires, re-run hermes login locally and re-export this var on Render.
+# - OPENROUTER_API_KEY currently lives in the box environment, not in ~/.hermes/.env.
+# - After the first Render URL is known, you can set TELEGRAM_WEBHOOK_URL explicitly
+#   to https://<service>.onrender.com/telegram — otherwise the entrypoint derives it.
