@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Bootstrap ~/.hermes from Render env vars and start the webhook gateway
+# behind a tiny /health proxy. Never logs secret values.
+set -euo pipefail
+
+HERMES_HOME="${HERMES_HOME:-${HOME}/.hermes}"
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+PORT="${PORT:-10000}"
+HERMES_INTERNAL_PORT="${HERMES_INTERNAL_PORT:-8081}"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export PYTHONUNBUFFERED=1
+
+mkdir -p "$HERMES_HOME"
+chmod 700 "$HERMES_HOME"
+
+if [[ -n "${HERMES_CONFIG_B64:-}" ]]; then
+  python3 - "$HERMES_HOME/config.yaml" <<'PYCFG'
+import base64, os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+raw = base64.b64decode(os.environ["HERMES_CONFIG_B64"])
+path.write_bytes(raw)
+os.chmod(path, 0o644)
+print(f"[entrypoint] wrote {path} from HERMES_CONFIG_B64", flush=True)
+PYCFG
+else
+  cp "$APP_DIR/config.yaml" "$HERMES_HOME/config.yaml"
+  echo "[entrypoint] installed config.yaml template" >&2
+fi
+
+if [[ -f "$APP_DIR/SOUL.md" && ! -f "$HERMES_HOME/SOUL.md" ]]; then
+  cp "$APP_DIR/SOUL.md" "$HERMES_HOME/SOUL.md"
+fi
+
+if [[ -n "${HERMES_AUTH_JSON_B64:-}" ]]; then
+  python3 - "$HERMES_HOME/auth.json" <<'PYAUTH'
+import base64, json, os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+raw = base64.b64decode(os.environ["HERMES_AUTH_JSON_B64"])
+json.loads(raw)  # fail closed if it is not JSON
+path.write_bytes(raw)
+os.chmod(path, 0o600)
+print("[entrypoint] wrote auth.json from HERMES_AUTH_JSON_B64", flush=True)
+PYAUTH
+else
+  echo "[entrypoint] HERMES_AUTH_JSON_B64 unset; Codex OAuth (/model codex) will be unavailable" >&2
+fi
+
+# Public webhook URL. Render injects RENDER_EXTERNAL_URL / RENDER_EXTERNAL_HOSTNAME.
+if [[ -z "${TELEGRAM_WEBHOOK_URL:-}" ]]; then
+  if [[ -n "${RENDER_EXTERNAL_URL:-}" ]]; then
+    export TELEGRAM_WEBHOOK_URL="${RENDER_EXTERNAL_URL%/}/telegram"
+  elif [[ -n "${RENDER_EXTERNAL_HOSTNAME:-}" ]]; then
+    export TELEGRAM_WEBHOOK_URL="https://${RENDER_EXTERNAL_HOSTNAME}/telegram"
+  elif [[ "${HERMES_SETUP_ONLY:-}" == "1" ]]; then
+    export TELEGRAM_WEBHOOK_URL="https://example.invalid/telegram"
+  else
+    echo "[entrypoint] TELEGRAM_WEBHOOK_URL is required (or RENDER_EXTERNAL_URL on Render)" >&2
+    exit 1
+  fi
+fi
+
+export TELEGRAM_WEBHOOK_PORT="$HERMES_INTERNAL_PORT"
+export TELEGRAM_WEBHOOK_HOST="${TELEGRAM_WEBHOOK_HOST:-127.0.0.1}"
+
+if [[ -z "${TELEGRAM_WEBHOOK_SECRET:-}" ]]; then
+  TELEGRAM_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+  export TELEGRAM_WEBHOOK_SECRET
+  echo "[entrypoint] generated TELEGRAM_WEBHOOK_SECRET for this boot; set it in Render env to keep it stable across restarts" >&2
+fi
+
+# Persist allowlisted secrets into ~/.hermes/.env so Hermes' scoped loader sees them.
+python3 - "$HERMES_HOME/.env" <<'PYENV'
+import os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+keys = [
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_ALLOWED_USERS",
+    "TELEGRAM_WEBHOOK_URL",
+    "TELEGRAM_WEBHOOK_SECRET",
+    "TELEGRAM_WEBHOOK_PORT",
+    "TELEGRAM_WEBHOOK_HOST",
+    "OPENROUTER_API_KEY",
+]
+lines = []
+written = []
+for key in keys:
+    val = os.environ.get(key)
+    if val is None or val == "":
+        continue
+    lines.append(f"{key}={val}")
+    written.append(key)
+path.write_text("\n".join(lines) + "\n")
+os.chmod(path, 0o600)
+print("[entrypoint] wrote .env with: " + ", ".join(written), flush=True)
+PYENV
+
+if [[ "${HERMES_SETUP_ONLY:-}" == "1" ]]; then
+  echo "[entrypoint] HERMES_SETUP_ONLY=1; skipping process start" >&2
+  exit 0
+fi
+
+if [[ -z "${TELEGRAM_BOT_TOKEN:-}" ]]; then
+  echo "[entrypoint] TELEGRAM_BOT_TOKEN is required" >&2
+  exit 1
+fi
+
+echo "[entrypoint] webhook url path=/telegram internal_port=${HERMES_INTERNAL_PORT} public_port=${PORT}" >&2
+
+python3 "$APP_DIR/health_proxy.py" \
+  --listen 0.0.0.0 \
+  --port "$PORT" \
+  --upstream "http://127.0.0.1:${HERMES_INTERNAL_PORT}" &
+PROXY_PID=$!
+
+shutdown() {
+  echo "[entrypoint] shutting down" >&2
+  kill "$PROXY_PID" "${HERMES_PID:-}" 2>/dev/null || true
+  wait "$PROXY_PID" 2>/dev/null || true
+  if [[ -n "${HERMES_PID:-}" ]]; then
+    wait "$HERMES_PID" 2>/dev/null || true
+  fi
+}
+trap shutdown TERM INT
+
+if [[ "${HERMES_SKIP_GATEWAY:-}" == "1" ]]; then
+  echo "[entrypoint] HERMES_SKIP_GATEWAY=1; health proxy only" >&2
+  wait "$PROXY_PID"
+  exit $?
+fi
+
+# --external-supervisor: in-chat restart/update should exit so Render restarts the container.
+# --accept-hooks: no TTY on Render.
+set +e
+hermes gateway run --external-supervisor --accept-hooks &
+HERMES_PID=$!
+set -e
+
+# Exit if either process dies so Render can restart the service.
+while true; do
+  if ! kill -0 "$PROXY_PID" 2>/dev/null; then
+    echo "[entrypoint] health proxy exited" >&2
+    kill "$HERMES_PID" 2>/dev/null || true
+    wait "$HERMES_PID" 2>/dev/null || true
+    wait "$PROXY_PID"
+    exit $?
+  fi
+  if ! kill -0 "$HERMES_PID" 2>/dev/null; then
+    echo "[entrypoint] hermes gateway exited" >&2
+    kill "$PROXY_PID" 2>/dev/null || true
+    wait "$PROXY_PID" 2>/dev/null || true
+    wait "$HERMES_PID"
+    exit $?
+  fi
+  sleep 1
+done
