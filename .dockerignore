@@ -1,0 +1,16 @@
+**/.git
+**/.gitignore
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+auth.json
+*.b64
+render-env-values.txt
+print-env-output.txt
+README.md
+render-env.txt
+print-env-values.sh
+smoke-test.sh
+render.yaml
+.DS_Store
