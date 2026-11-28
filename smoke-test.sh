@@ -15,8 +15,8 @@ export HOME="$WORK/home"
 export HERMES_HOME="$WORK/home/.hermes"
 unset TELEGRAM_BOT_TOKEN TELEGRAM_ALLOWED_USERS TELEGRAM_WEBHOOK_URL TELEGRAM_WEBHOOK_SECRET
 unset TELEGRAM_WEBHOOK_PORT TELEGRAM_WEBHOOK_HOST HERMES_AUTH_JSON_B64 HERMES_CONFIG_B64
-# Keep the real OPENROUTER key out of the test .env
-unset OPENROUTER_API_KEY
+# Keep the real OPENROUTER / Azure keys out of the test .env
+unset OPENROUTER_API_KEY AZURE_LLM_KEY
 
 echo "== 1. entrypoint setup-only (dummy secrets, isolated HERMES_HOME) =="
 export TELEGRAM_BOT_TOKEN="dummy-token-do-not-use"
@@ -57,7 +57,28 @@ assert keys == expected, keys
 auth = json.loads(home.joinpath("auth.json").read_text())
 assert auth["active_provider"] == "openai-codex"
 print("setup-only OK; .env keys:", ", ".join(keys), "; modes 600")
+assert "AZURE_LLM_KEY" not in keys, keys
 PY
+
+echo "== 1b. entrypoint writes AZURE_LLM_KEY only when set =="
+WITHKEY="$WORK/withkey"
+mkdir -p "$WITHKEY/home"
+(
+  export HOME="$WITHKEY/home"
+  export HERMES_HOME="$WITHKEY/home/.hermes"
+  export HERMES_SETUP_ONLY=1
+  export AZURE_LLM_KEY="dummy-azure-llm-key-not-real"
+  "$ROOT/entrypoint.sh" >/dev/null
+)
+python3 - "$WITHKEY/home/.hermes/.env" <<'PYKEY'
+from pathlib import Path
+import sys
+keys = [line.split("=",1)[0] for line in Path(sys.argv[1]).read_text().splitlines() if line and not line.startswith("#")]
+assert "AZURE_LLM_KEY" in keys, keys
+print("AZURE_LLM_KEY written when set")
+PYKEY
+unset AZURE_LLM_KEY
+
 
 echo "== 2. RENDER_EXTERNAL_URL derivation =="
 DERIVE="$WORK/derive"
@@ -91,6 +112,8 @@ echo "== 3. hermes config parse (local v0.23.4 binary, isolated HERMES_HOME) =="
 /home/box/.local/bin/hermes config get model_aliases.codex.provider
 /home/box/.local/bin/hermes config get model_aliases.lightning.model
 /home/box/.local/bin/hermes config get model_aliases.uncensored.provider
+/home/box/.local/bin/hermes config get model_aliases.heretic.provider
+/home/box/.local/bin/hermes config get model_aliases.nemotron.provider
 
 python3 - "$HERMES_HOME/config.yaml" <<'PY'
 import re, sys
@@ -104,8 +127,13 @@ assert "11434" not in text
 assert "nvidia/nemotron-3.5-lightning:free" in text
 assert "gpt-6-luna" in text
 assert "openai-codex" in text
+assert "providers:" in text
+assert "azure-llm:" in text
+assert "qwen3-8b-heretic" in text
+assert "${AZURE_LLM_KEY}" in text
+assert "ablation-llm-jf.westus2.cloudapp.azure.com" in text
 assert re.search(r"^stt:\n  enabled: false$", text, re.M)
-print("config assertions OK (no ollama, aliases present)")
+print("config assertions OK (no ollama, aliases present, azure-llm key is env ref only)")
 PY
 
 echo "== 4. health proxy: GET /health 200 and /telegram forwards =="

@@ -107,6 +107,7 @@ keys = [
     "TELEGRAM_WEBHOOK_PORT",
     "TELEGRAM_WEBHOOK_HOST",
     "OPENROUTER_API_KEY",
+    "AZURE_LLM_KEY",
 ]
 lines = []
 written = []

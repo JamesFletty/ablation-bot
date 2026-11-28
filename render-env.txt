@@ -8,6 +8,9 @@ TELEGRAM_WEBHOOK_SECRET
 OPENROUTER_API_KEY
 HERMES_AUTH_JSON_B64
 #
+# Optional (needed for /model uncensored and /model heretic; bot still starts without it):
+AZURE_LLM_KEY
+#
 # Optional (entrypoint builds this from RENDER_EXTERNAL_URL if unset):
 TELEGRAM_WEBHOOK_URL
 #
@@ -27,6 +30,9 @@ TELEGRAM_WEBHOOK_URL
 # - TELEGRAM_WEBHOOK_SECRET: openssl rand -hex 32 (the print script will reuse or create one).
 # - HERMES_AUTH_JSON_B64: base64 of ~/.hermes/auth.json (Codex OAuth). If Codex login
 #   expires, re-run hermes login locally and re-export this var on Render.
+# - AZURE_LLM_KEY is the llama.cpp server API key on the Azure VM. entrypoint.sh writes it
+#   into ~/.hermes/.env so config.yaml can resolve ${AZURE_LLM_KEY}. Leave it unset and the
+#   default OpenRouter model still works; /model uncensored will not.
 # - OPENROUTER_API_KEY currently lives in the box environment, not in ~/.hermes/.env.
 # - After the first Render URL is known, you can set TELEGRAM_WEBHOOK_URL explicitly
 #   to https://<service>.onrender.com/telegram — otherwise the entrypoint derives it.
