@@ -166,11 +166,13 @@ assert "gpt-6-luna" in text
 assert "openai-codex" in text
 assert "providers:" in text
 assert "azure-llm:" in text
+assert "azure-llm-fast:" in text
+assert "aurum-4b" in text
 assert "qwen3-8b-heretic" in text
 assert "key_env: AZURE_LLM_KEY" in text
 assert "${AZURE_LLM_KEY}" not in text
 assert "api_key:" not in text  # this HERMES_HOME had no AZURE_LLM_KEY
-assert "ablation-llm-jf.westus2.cloudapp.azure.com" in text
+assert "ablation-llm-jf.belgiumcentral.cloudapp.azure.com" in text
 assert re.search(r"^stt:\n  enabled: false$", text, re.M)
 print("config assertions OK (no ollama, aliases present, key_env only, no placeholder)")
 PY
