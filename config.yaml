@@ -21,13 +21,14 @@ model:
 
 # Self-hosted heretic-abliterated Qwen3-8B (llama.cpp on Azure, OpenAI-compatible).
 # Slow on 2 vCPU (~4 tok/s generate, ~6 tok/s prompt), so timeouts are very long.
-# Key is ${AZURE_LLM_KEY}: entrypoint.sh copies that Render env var into ~/.hermes/.env when set.
+# Credential: key_env AZURE_LLM_KEY (no literal key in git). entrypoint.sh writes that Render
+# env var into ~/.hermes/.env and, when set, also injects api_key into this runtime copy only.
 # If AZURE_LLM_KEY is unset, the default OpenRouter model still works; /model uncensored will not.
 providers:
   azure-llm:
     base_url: https://ablation-llm-jf.westus2.cloudapp.azure.com/v1
     api_mode: chat_completions
-    api_key: ${AZURE_LLM_KEY}
+    key_env: AZURE_LLM_KEY
     model: qwen3-8b-heretic
     context_length: 65536
     request_timeout_seconds: 3600
@@ -37,9 +38,13 @@ model_aliases:
   uncensored:
     model: qwen3-8b-heretic
     provider: azure-llm
+    base_url: https://ablation-llm-jf.westus2.cloudapp.azure.com/v1
+    key_env: AZURE_LLM_KEY
   heretic:
     model: qwen3-8b-heretic
     provider: azure-llm
+    base_url: https://ablation-llm-jf.westus2.cloudapp.azure.com/v1
+    key_env: AZURE_LLM_KEY
   nemotron:
     model: nvidia/nemotron-3-ultra-550b-a55b:free
     provider: openrouter

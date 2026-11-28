@@ -33,6 +33,20 @@ ensure_writable_dir() {
   fi
 }
 ensure_writable_dir "$HERMES_HOME"
+ensure_writable_dir "$HERMES_HOME"
+
+# Sanitize AZURE_LLM_KEY in this process (and thus the later hermes gateway).
+# A dashboard paste of .apikey often includes a trailing newline; Hermes would
+# send it as part of Authorization and the server would 401. Always strip.
+if [[ -n "${AZURE_LLM_KEY+x}" ]]; then
+  AZURE_LLM_KEY="$(python3 -c 'import os,sys; sys.stdout.write((os.environ.get("AZURE_LLM_KEY") or "").strip())')"
+  if [[ -z "$AZURE_LLM_KEY" ]]; then
+    unset AZURE_LLM_KEY
+  else
+    export AZURE_LLM_KEY
+  fi
+fi
+
 
 if [[ -n "${HERMES_CONFIG_B64:-}" ]]; then
   python3 - "$HERMES_HOME/config.yaml" <<'PYCFG'
@@ -50,6 +64,47 @@ else
   cp "$APP_DIR/config.yaml" "$HERMES_HOME/config.yaml"
   echo "[entrypoint] installed config.yaml template" >&2
 fi
+
+# If AZURE_LLM_KEY is set, inject the literal key into the runtime config only
+# (never committed). key_env alone can fail if ${VAR} expansion or the scoped
+# .env loader misses; _match_new_style_provider then sends a literal placeholder.
+# Strip CR/LF/spaces so a dashboard paste of .apikey cannot 401 on a trailing newline.
+python3 - "$HERMES_HOME/config.yaml" <<'PYINJECT'
+import json, os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+key = (os.environ.get("AZURE_LLM_KEY") or "").strip()
+if not key:
+    print("[entrypoint] AZURE_LLM_KEY unset; runtime config left without api_key", flush=True)
+    raise SystemExit(0)
+text = path.read_text()
+needle = "    key_env: AZURE_LLM_KEY\n"
+quoted = json.dumps(key)
+insert = f"{needle}    api_key: {quoted}\n"
+count = text.count(needle)
+if count == 0:
+    print("[entrypoint] warning: no key_env: AZURE_LLM_KEY lines to inject api_key under", flush=True)
+    raise SystemExit(0)
+# Idempotent: skip a key_env that already has a following api_key line.
+out = []
+i = 0
+injected = 0
+lines = text.splitlines(keepends=True)
+while i < len(lines):
+    line = lines[i]
+    out.append(line)
+    if line == "    key_env: AZURE_LLM_KEY\n" or line == "    key_env: AZURE_LLM_KEY\r\n":
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if not nxt.lstrip().startswith("api_key:"):
+            out.append(f"    api_key: {quoted}\n")
+            injected += 1
+    i += 1
+path.write_text("".join(out))
+try:
+    os.chmod(path, 0o600)
+except OSError as exc:
+    print(f"[entrypoint] warning: could not chmod {path}: {exc}", flush=True)
+print(f"[entrypoint] injected api_key under {injected} key_env: AZURE_LLM_KEY site(s)", flush=True)
+PYINJECT
 
 if [[ -f "$APP_DIR/SOUL.md" && ! -f "$HERMES_HOME/SOUL.md" ]]; then
   cp "$APP_DIR/SOUL.md" "$HERMES_HOME/SOUL.md"
@@ -113,7 +168,10 @@ lines = []
 written = []
 for key in keys:
     val = os.environ.get(key)
-    if val is None or val == "":
+    if val is None:
+        continue
+    val = val.strip()
+    if val == "":
         continue
     lines.append(f"{key}={val}")
     written.append(key)

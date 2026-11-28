@@ -58,6 +58,11 @@ auth = json.loads(home.joinpath("auth.json").read_text())
 assert auth["active_provider"] == "openai-codex"
 print("setup-only OK; .env keys:", ", ".join(keys), "; modes 600")
 assert "AZURE_LLM_KEY" not in keys, keys
+cfg = home.joinpath("config.yaml").read_text()
+assert "key_env: AZURE_LLM_KEY" in cfg
+assert "${AZURE_LLM_KEY}" not in cfg
+assert "api_key:" not in cfg
+print("setup-only config has key_env only (no api_key, no ${} placeholder)")
 PY
 
 echo "== 1b. entrypoint writes AZURE_LLM_KEY only when set =="
@@ -70,13 +75,45 @@ mkdir -p "$WITHKEY/home"
   export AZURE_LLM_KEY="dummy-azure-llm-key-not-real"
   "$ROOT/entrypoint.sh" >/dev/null
 )
-python3 - "$WITHKEY/home/.hermes/.env" <<'PYKEY'
+python3 - "$WITHKEY/home/.hermes" <<'PYKEY'
+from pathlib import Path
+import stat, sys
+home = Path(sys.argv[1])
+keys = [line.split("=",1)[0] for line in home.joinpath(".env").read_text().splitlines() if line and not line.startswith("#")]
+assert "AZURE_LLM_KEY" in keys, keys
+vals = dict(line.split("=",1) for line in home.joinpath(".env").read_text().splitlines() if "=" in line)
+assert vals["AZURE_LLM_KEY"] == "dummy-azure-llm-key-not-real"
+cfg = home.joinpath("config.yaml").read_text()
+assert "key_env: AZURE_LLM_KEY" in cfg
+assert cfg.count('api_key: "dummy-azure-llm-key-not-real"') == 3, "expected api_key under provider + 2 aliases"
+assert "${AZURE_LLM_KEY}" not in cfg
+mode = stat.S_IMODE(home.joinpath("config.yaml").stat().st_mode)
+assert mode == 0o600, hex(mode)
+print("AZURE_LLM_KEY written when set; runtime api_key injected at 3 sites; config mode 600")
+PYKEY
+
+echo "== 1c. trailing newline/CR on AZURE_LLM_KEY is stripped =="
+STRIP="$WORK/stripkey"
+mkdir -p "$STRIP/home"
+(
+  export HOME="$STRIP/home"
+  export HERMES_HOME="$STRIP/home/.hermes"
+  export HERMES_SETUP_ONLY=1
+  # Simulate a dashboard paste of .apikey (file has a trailing newline).
+  export AZURE_LLM_KEY=$'dummy-azure-llm-key-not-real\r\n'
+  "$ROOT/entrypoint.sh" >/dev/null
+)
+python3 - "$STRIP/home/.hermes" <<'PYSTRIP'
 from pathlib import Path
 import sys
-keys = [line.split("=",1)[0] for line in Path(sys.argv[1]).read_text().splitlines() if line and not line.startswith("#")]
-assert "AZURE_LLM_KEY" in keys, keys
-print("AZURE_LLM_KEY written when set")
-PYKEY
+home = Path(sys.argv[1])
+vals = dict(line.split("=",1) for line in home.joinpath(".env").read_text().splitlines() if "=" in line)
+assert vals["AZURE_LLM_KEY"] == "dummy-azure-llm-key-not-real", "env value was not stripped"
+cfg = home.joinpath("config.yaml").read_text()
+assert 'api_key: "dummy-azure-llm-key-not-real"' in cfg
+assert "\r" not in cfg
+print("trailing CR/LF stripped from AZURE_LLM_KEY before .env and runtime config")
+PYSTRIP
 unset AZURE_LLM_KEY
 
 
@@ -130,10 +167,12 @@ assert "openai-codex" in text
 assert "providers:" in text
 assert "azure-llm:" in text
 assert "qwen3-8b-heretic" in text
-assert "${AZURE_LLM_KEY}" in text
+assert "key_env: AZURE_LLM_KEY" in text
+assert "${AZURE_LLM_KEY}" not in text
+assert "api_key:" not in text  # this HERMES_HOME had no AZURE_LLM_KEY
 assert "ablation-llm-jf.westus2.cloudapp.azure.com" in text
 assert re.search(r"^stt:\n  enabled: false$", text, re.M)
-print("config assertions OK (no ollama, aliases present, azure-llm key is env ref only)")
+print("config assertions OK (no ollama, aliases present, key_env only, no placeholder)")
 PY
 
 echo "== 4. health proxy: GET /health 200 and /telegram forwards =="

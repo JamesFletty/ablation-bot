@@ -31,7 +31,8 @@ TELEGRAM_WEBHOOK_URL
 # - HERMES_AUTH_JSON_B64: base64 of ~/.hermes/auth.json (Codex OAuth). If Codex login
 #   expires, re-run hermes login locally and re-export this var on Render.
 # - AZURE_LLM_KEY is the llama.cpp server API key on the Azure VM. entrypoint.sh writes it
-#   into ~/.hermes/.env so config.yaml can resolve ${AZURE_LLM_KEY}. Leave it unset and the
+#   into ~/.hermes/.env (key_env: AZURE_LLM_KEY) and injects api_key into the runtime
+#   config.yaml only (not in git). Leave it unset and the
 #   default OpenRouter model still works; /model uncensored will not.
 # - OPENROUTER_API_KEY currently lives in the box environment, not in ~/.hermes/.env.
 # - After the first Render URL is known, you can set TELEGRAM_WEBHOOK_URL explicitly

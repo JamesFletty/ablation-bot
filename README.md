@@ -11,7 +11,7 @@ This directory is meant to become a **public GitHub repo with no secrets**. Do n
 | `Dockerfile` | Python 3.14 slim image; shallow-clones git tag `v0.23.4` and `uv sync --extra telegram --frozen` (wheels/sdists are blocked; 0.23.4 is **not** on PyPI). Official `nousresearch/hermes-agent:v0.23.4` is ~1.15 GB compressed, too big for Render free. |
 | `entrypoint.sh` | Writes `~/.hermes/config.yaml`, decodes `HERMES_AUTH_JSON_B64` → `auth.json`, writes `.env`, starts the proxy + `hermes gateway run` |
 | `health_proxy.py` | Listens on `$PORT`. `GET /health` returns 200. `/telegram` is proxied to Hermes |
-| `config.yaml` | Default model OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`; `/model uncensored` and `/model heretic` point at the Azure llama.cpp server (`${AZURE_LLM_KEY}`); aliases `codex`, `lightning`, `nemotron`; no Ollama |
+| `config.yaml` | Default model OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`; `/model uncensored` and `/model heretic` point at the Azure llama.cpp server (`key_env: AZURE_LLM_KEY`); aliases `codex`, `lightning`, `nemotron`; no Ollama |
 | `render-env.txt` | Env var **names** to set on Render |
 | `print-env-values.sh` | Emits values for pasting into Render (write to a 600 file; do not print in a chat log) |
 | `render.yaml` | Optional Render Blueprint (Free web service, health check `/health`) |
