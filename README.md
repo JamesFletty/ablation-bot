@@ -8,7 +8,7 @@ This directory is meant to become a **public GitHub repo with no secrets**. Do n
 
 | File | Purpose |
 | --- | --- |
-| `Dockerfile` | Python 3.13 slim image; installs `hermes-agent[telegram]` from git tag `v0.23.4` (that version is **not** on PyPI) |
+| `Dockerfile` | Python 3.14 slim image; shallow-clones git tag `v0.23.4` and `uv sync --extra telegram --frozen` (wheels/sdists are blocked; 0.23.4 is **not** on PyPI). Official `nousresearch/hermes-agent:v0.23.4` is ~1.15 GB compressed, too big for Render free. |
 | `entrypoint.sh` | Writes `~/.hermes/config.yaml`, decodes `HERMES_AUTH_JSON_B64` → `auth.json`, writes `.env`, starts the proxy + `hermes gateway run` |
 | `health_proxy.py` | Listens on `$PORT`. `GET /health` returns 200. `/telegram` is proxied to Hermes |
 | `config.yaml` | Default model OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`; aliases `codex`, `lightning`, `uncensored`/`nemotron`; no Ollama |
@@ -69,4 +69,4 @@ Optional: `TELEGRAM_WEBHOOK_URL`. Render itself sets `PORT`, `RENDER_EXTERNAL_UR
 - Render free disk is ephemeral: chat history, SQLite, and memories vanish on sleep, restart, or redeploy. Secrets must live in env vars.
 - 512 MB is tight. Speech-to-text is disabled in this config; do not expect heavy browser/tool workloads to stay resident.
 - OpenRouter free models have daily request caps. Codex depends on a still-valid OAuth blob; if it expires, refresh login locally and update `HERMES_AUTH_JSON_B64`.
-- `hermes-agent==0.23.4` is installed from `git+https://github.com/NousResearch/hermes-agent.git@v0.23.4` because PyPI only has up to 0.19.0.
+- Hermes 0.23.4 is installed from a shallow clone of `github.com/NousResearch/hermes-agent` at tag `v0.23.4` plus `uv sync --extra telegram --frozen`. A plain `pip install` from git is rejected (wheel/sdist builds are blocked). PyPI only has up to 0.19.0. The official Docker image exists but is ~1.15 GB compressed, so this repo builds a leaner image. Core deps require **Python 3.14**.

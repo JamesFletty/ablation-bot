@@ -1,31 +1,64 @@
 # Slim image for Render free (512 MB / 0.1 CPU).
-# hermes-agent 0.23.4 is not on PyPI (latest there is 0.19.0), so install from the
-# official git tag. Telegram extra pulls python-telegram-bot[webhooks].
+#
+# hermes-agent 0.23.4 is not on PyPI, and `pip install` from git is blocked:
+# setup.py refuses wheel/sdist builds. Editable installs and `uv sync` are supported.
+#
+# Option 1 considered: official image `nousresearch/hermes-agent:v0.23.4`
+# (Docker Hub, confirmed 2026-11-27). linux/amd64 is ~1.15 GB compressed
+# (digest sha256:3bc37fd8546e90fc41fe0d29511b4052840c281617cbcec6093bfe03d86a4ad9),
+# same manifest as :stable. Too large for a 512 MB Render free instance
+# (full Chromium, s6-overlay, dashboard, /opt/data layout).
+#
+# Option 2: shallow-clone the v0.23.4 tag and `uv sync --extra telegram --frozen`
+# against the release lockfile, the same mechanism this box's working git
+# install uses (Python 3.14; every core dependency is marked python_version>="3.14").
 # Do not bake secrets into this image.
 
-FROM python:3.13-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1 \
+    UV_NO_CONFIG=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
     HOME=/home/hermes \
     HERMES_HOME=/home/hermes/.hermes \
-    MALLOC_ARENA_MAX=2
+    HERMES_DISABLE_LAZY_INSTALLS=1 \
+    MALLOC_ARENA_MAX=2 \
+    PATH="/opt/hermes/.venv/bin:/usr/local/bin:${PATH}"
+
+# Pin uv to the version verified on the build box (0.13.9).
+# Official image is python:3.14 because hermes-agent's lockfile deps are
+# all gated on python_version >= "3.14" (3.13 installs almost nothing).
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git openssl \
-        build-essential libffi-dev \
     && useradd --create-home --uid 1000 --shell /bin/bash hermes \
     && rm -rf /var/lib/apt/lists/*
 
-# Pin the exact tag running on the box (commit 8fc037444731, v0.23.4).
-RUN python -m pip install --upgrade pip \
-    && python -m pip install \
-        "hermes-agent[telegram] @ git+https://github.com/NousResearch/hermes-agent.git@v0.23.4" \
-    && apt-get purge -y build-essential \
+ARG HERMES_REF=v0.23.4
+RUN git clone --depth 1 --branch "${HERMES_REF}" \
+        https://github.com/NousResearch/hermes-agent.git /opt/hermes \
+    && git -C /opt/hermes rev-parse HEAD >/opt/hermes/.hermes-commit \
+    && git -C /opt/hermes describe --tags --always >/opt/hermes/.hermes-describe \
+    && uv sync --extra telegram --frozen --python 3.14 --project /opt/hermes \
+    && /opt/hermes/.venv/bin/python /opt/hermes/scripts/write_install_stamp.py \
+        --output /opt/hermes/install-stamp.json \
+        --commit "$(cat /opt/hermes/.hermes-commit)" \
+        --base-version 0.23.4 \
+        --display-version 0.23.4 \
+        --distance 0 \
+        --source docker \
+        --distribution docker \
+        --update-mechanism external \
+    && rm -rf /opt/hermes/.git /root/.cache /root/.local \
+        /opt/hermes/.hermes-commit /opt/hermes/.hermes-describe \
+    && apt-get purge -y git \
     && apt-get autoremove -y \
-    && rm -rf /root/.cache /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod -R a+rX /opt/hermes \
+    && /opt/hermes/.venv/bin/hermes --version
 
 WORKDIR /app
 COPY config.yaml SOUL.md health_proxy.py entrypoint.sh /app/
@@ -36,5 +69,7 @@ USER hermes
 WORKDIR /home/hermes
 EXPOSE 10000
 # Render sets $PORT. The entrypoint binds the health proxy there and runs
-# Hermes' webhook server on an internal port.
+# Hermes' webhook server on an internal port. `hermes` comes from
+# /opt/hermes/.venv/bin via PATH. HERMES_HOME stays ~/.hermes (not the
+# official image's /opt/data).
 ENTRYPOINT ["/app/entrypoint.sh"]
