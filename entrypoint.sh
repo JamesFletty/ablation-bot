@@ -9,9 +9,30 @@ PORT="${PORT:-10000}"
 HERMES_INTERNAL_PORT="${HERMES_INTERNAL_PORT:-8081}"
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 export PYTHONUNBUFFERED=1
+export UV_CACHE_DIR="${UV_CACHE_DIR:-/tmp/uv-cache}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/tmp/cache}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/hermes-runtime}"
 
-mkdir -p "$HERMES_HOME"
-chmod 700 "$HERMES_HOME"
+# /tmp is often a fresh tmpfs; do not rely on directories baked into the image.
+mkdir -p "$UV_CACHE_DIR" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" || true
+
+# Never fail a chmod on a directory we do not own (root-owned ~/.hermes from
+# a prior image layer, or a platform that remounts the path).
+ensure_writable_dir() {
+  local dir="$1"
+  mkdir -p "$dir"
+  if [[ ! -w "$dir" ]]; then
+    echo "[entrypoint] $dir is not writable by $(id -un) (uid=$(id -u)). The image must chown this path to the runtime user." >&2
+    ls -ld "$dir" >&2 || true
+    exit 1
+  fi
+  if [[ -O "$dir" ]]; then
+    chmod 700 "$dir" || echo "[entrypoint] warning: chmod 700 $dir failed; continuing because the directory is writable" >&2
+  else
+    echo "[entrypoint] warning: $dir is writable but not owned by $(id -un); skipping chmod" >&2
+  fi
+}
+ensure_writable_dir "$HERMES_HOME"
 
 if [[ -n "${HERMES_CONFIG_B64:-}" ]]; then
   python3 - "$HERMES_HOME/config.yaml" <<'PYCFG'
@@ -19,7 +40,10 @@ import base64, os, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 raw = base64.b64decode(os.environ["HERMES_CONFIG_B64"])
 path.write_bytes(raw)
-os.chmod(path, 0o644)
+try:
+    os.chmod(path, 0o644)
+except OSError as exc:
+    print(f"[entrypoint] warning: could not chmod {path}: {exc}", flush=True)
 print(f"[entrypoint] wrote {path} from HERMES_CONFIG_B64", flush=True)
 PYCFG
 else
@@ -38,7 +62,10 @@ path = pathlib.Path(sys.argv[1])
 raw = base64.b64decode(os.environ["HERMES_AUTH_JSON_B64"])
 json.loads(raw)  # fail closed if it is not JSON
 path.write_bytes(raw)
-os.chmod(path, 0o600)
+try:
+    os.chmod(path, 0o600)
+except OSError as exc:
+    print(f"[entrypoint] warning: could not chmod {path}: {exc}", flush=True)
 print("[entrypoint] wrote auth.json from HERMES_AUTH_JSON_B64", flush=True)
 PYAUTH
 else
@@ -90,7 +117,10 @@ for key in keys:
     lines.append(f"{key}={val}")
     written.append(key)
 path.write_text("\n".join(lines) + "\n")
-os.chmod(path, 0o600)
+try:
+    os.chmod(path, 0o600)
+except OSError as exc:
+    print(f"[entrypoint] warning: could not chmod {path}: {exc}", flush=True)
 print("[entrypoint] wrote .env with: " + ", ".join(written), flush=True)
 PYENV
 

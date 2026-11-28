@@ -16,13 +16,17 @@
 
 FROM python:3.14-slim-bookworm
 
+# Do not set HOME=/home/hermes until after the root build steps. Otherwise
+# `uv sync` and `hermes --version` create /home/hermes/.hermes (and caches)
+# as root, and the runtime user cannot chmod or write them.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_NO_CONFIG=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
-    HOME=/home/hermes \
-    HERMES_HOME=/home/hermes/.hermes \
+    UV_CACHE_DIR=/tmp/uv-cache \
+    XDG_CACHE_HOME=/tmp/cache \
+    XDG_RUNTIME_DIR=/tmp/hermes-runtime \
     HERMES_DISABLE_LAZY_INSTALLS=1 \
     MALLOC_ARENA_MAX=2 \
     PATH="/opt/hermes/.venv/bin:/usr/local/bin:${PATH}"
@@ -58,12 +62,23 @@ RUN git clone --depth 1 --branch "${HERMES_REF}" \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX /opt/hermes \
-    && /opt/hermes/.venv/bin/hermes --version
+    && HOME=/tmp/hermes-build-home HERMES_HOME=/tmp/hermes-build-home/.hermes \
+        /opt/hermes/.venv/bin/hermes --version \
+    && rm -rf /tmp/hermes-build-home
 
 WORKDIR /app
 COPY config.yaml SOUL.md health_proxy.py entrypoint.sh /app/
 RUN chmod 755 /app/entrypoint.sh /app/health_proxy.py \
     && chown -R hermes:hermes /app
+
+# Runtime data dir must be owned by the non-root user *in the image*.
+# Render has no mounted disk, so a root-owned ~/.hermes created during the
+# build is what the container gets at boot.
+ENV HOME=/home/hermes \
+    HERMES_HOME=/home/hermes/.hermes
+RUN rm -rf /home/hermes/.cache /home/hermes/.local \
+    && mkdir -p /home/hermes/.hermes \
+    && chown -R hermes:hermes /home/hermes
 
 USER hermes
 WORKDIR /home/hermes
