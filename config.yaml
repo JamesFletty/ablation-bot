@@ -2,7 +2,7 @@
 # No secrets in this file. Keys come from environment / ~/.hermes/.env.
 # Ollama is intentionally omitted — there is no local model runtime on Render.
 
-_config_version: 54
+_config_version: 55
 
 runtime:
   nofile_soft_limit: 4096
@@ -126,13 +126,13 @@ compression:
   enabled: true
   checkpoint_required: false
   progress_notices: false
-  threshold: 0.5
-  target_ratio: 0.2
-  protect_last_n: 20
+  threshold: 0.25
+  target_ratio: 0.15
+  protect_last_n: 8
   protect_first_n: 3
   min_tail_user_messages: 1
   max_attempts: 3
-  idle_compact_after_seconds: 0
+  idle_compact_after_seconds: 300
 
 updates:
   check: false
