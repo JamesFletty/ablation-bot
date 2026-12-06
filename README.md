@@ -34,7 +34,7 @@ Startup log line to look for: `[telegram] Connected to Telegram (webhook mode)`.
 Render's disk is ephemeral. When `MEMORY_SYNC_URL` and `MEMORY_SYNC_TOKEN` are both set, `entrypoint.sh` runs `memory_sync.py` before Hermes starts and again while the process is up:
 
 - **Pull on boot:** `GET` the snapshot. HTTP 404, 204, or an empty body means there is no snapshot yet (first boot). Startup continues either way.
-- **Push:** every 7 minutes, and once more after Hermes has been stopped on SIGTERM, `PUT` a gzip-compressed tar.
+- **Push:** every 7 minutes, and once more after Hermes has been stopped on SIGTERM, `PUT` a gzip-compressed tar. Uploads run only after this boot's pull confirms there is no snapshot yet or restores one. A failed GET, or a snapshot that cannot be applied, holds uploads for the rest of the boot so a fresh disk cannot replace remote history.
 
 `MEMORY_SYNC_URL` is either the base, `https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/hermes-sync` (trailing slash optional), or the full snapshot URL with `/snapshot` already on the path. The client calls `{base}/snapshot` when the path does not already end in `/snapshot`. It sends `Authorization: Bearer $MEMORY_SYNC_TOKEN` and does not follow redirects.
 

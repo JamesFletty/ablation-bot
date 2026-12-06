@@ -241,6 +241,13 @@ PY
   sleep 0.05
 done
 
+python3 - "$ROOT" "$SRC" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import memory_sync
+memory_sync.mark_restore_ok(Path(sys.argv[2]))
+PY
 (
   export HERMES_HOME="$SRC"
   export MEMORY_SYNC_URL="http://127.0.0.1:${SYNC_PORT}/hermes-sync"
@@ -302,6 +309,13 @@ printf 'not-a-database' > "$RAW/state.db"
 printf 'wal-bytes' > "$RAW/state.db-wal"
 printf 'shm-bytes' > "$RAW/state.db-shm"
 printf 'SECRET_ENV_MARKER\n' > "$RAW/.env"
+python3 - "$ROOT" "$RAW" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import memory_sync
+memory_sync.mark_restore_ok(Path(sys.argv[2]))
+PY
 (
   export HERMES_HOME="$RAW"
   export MEMORY_SYNC_URL="http://127.0.0.1:${SYNC_PORT}/hermes-sync/snapshot"
@@ -330,6 +344,7 @@ assert "state.db-wal" in names
 assert "state.db-shm" in names
 assert ".env" not in names
 assert "config.yaml" not in names
+assert ".memory-sync-ready" not in names
 print("fallback archive has db+wal+shm and no secrets:", ", ".join(names))
 PY
 
@@ -388,6 +403,7 @@ assert home.joinpath("memories/MEMORY.md").read_text() == "raw-memory\n"
 text = home.joinpath(".env").read_text()
 assert "MEMORY_SYNC_TOKEN" not in text
 assert "MEMORY_SYNC_URL" not in text
+assert home.joinpath(".memory-sync-ready").read_text() == "ok\n"
 cfg = home.joinpath("config.yaml").read_text()
 assert "qwen3-8b-heretic" in cfg
 assert "raw-memory" not in cfg
@@ -410,7 +426,56 @@ PY
   "$ROOT/entrypoint.sh" >"$WORK/empty-boot.out" 2>"$WORK/empty-boot.err"
 )
 grep -q "pull failed" "$WORK/empty-boot.out"
+test ! -e "$WORK/empty-boot/.hermes/.memory-sync-ready"
 echo "entrypoint continues when the snapshot endpoint is down"
+
+# A failed or unusable restore must not upload over the remote snapshot.
+python3 - "$SYNC_PORT" <<'PY'
+import io, tarfile, urllib.request, sys
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    payload = b"pwned\n"
+    info = tarfile.TarInfo("../evil.txt")
+    info.size = len(payload)
+    tar.addfile(info, io.BytesIO(payload))
+req = urllib.request.Request(
+    f"http://127.0.0.1:{sys.argv[1]}/hermes-sync/snapshot",
+    data=buf.getvalue(),
+    method="PUT",
+    headers={
+        "Authorization": "Bearer sync-token-should-not-log",
+        "Content-Type": "application/gzip",
+    },
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    assert resp.status in (200, 204)
+print("planted unsafe snapshot on the server")
+PY
+HELD="$WORK/held"
+mkdir -p "$HELD/memories"
+printf 'should-not-upload\n' > "$HELD/memories/MEMORY.md"
+(
+  export HERMES_HOME="$HELD"
+  export MEMORY_SYNC_URL="http://127.0.0.1:${SYNC_PORT}/hermes-sync"
+  export MEMORY_SYNC_TOKEN="sync-token-should-not-log"
+  python3 "$ROOT/memory_sync.py" pull >"$WORK/held-pull.out" 2>"$WORK/held-pull.err"
+  python3 "$ROOT/memory_sync.py" push >"$WORK/held-push.out" 2>"$WORK/held-push.err"
+)
+grep -q "pull apply failed" "$WORK/held-pull.out"
+grep -q "push skipped" "$WORK/held-push.out"
+test ! -e "$HELD/.memory-sync-ready"
+test "$(cat "$HELD/memories/MEMORY.md")" = "should-not-upload"
+python3 - "$SYNC_PORT" <<'PY'
+import gzip, sys, urllib.request
+req = urllib.request.Request(
+    f"http://127.0.0.1:{sys.argv[1]}/hermes-sync/snapshot",
+    headers={"Authorization": "Bearer sync-token-should-not-log"},
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    body = resp.read()
+assert b"should-not-upload" not in gzip.decompress(body)
+print("failed restore did not upload local memory")
+PY
 
 kill "$SYNC_SRV_PID" 2>/dev/null || true
 wait "$SYNC_SRV_PID" 2>/dev/null || true

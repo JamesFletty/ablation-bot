@@ -13,6 +13,10 @@ The body is a gzip-compressed tar and a full replacement of:
 
 config.yaml, .env, and auth.json are never packed. Operational failures are
 logged and do not raise; pull/push/loop exit 0 so Render startup continues.
+
+Uploads are armed only after this process's pull confirms there is no snapshot
+yet or applies one. A failed GET or a snapshot that cannot be applied leaves
+uploads held, so a fresh disk cannot replace remote history.
 """
 
 from __future__ import annotations
@@ -35,6 +39,10 @@ from pathlib import Path
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 MAX_FILES = 5000
 DB_NAMES = ("state.db", "state.db-wal", "state.db-shm")
+# Written only after a confirmed-empty or successfully applied pull. Push
+# refuses to run without it. Not included in the snapshot archive.
+RESTORE_OK_NAME = ".memory-sync-ready"
+RESTORE_OK_BODY = "ok\n"
 DEFAULT_INTERVAL_SECONDS = 420
 HTTP_TIMEOUT_SECONDS = 20
 
@@ -343,6 +351,39 @@ def _replace_file(src: Path, dest: Path) -> None:
     os.replace(tmp, dest)
 
 
+def _restore_marker(home: Path) -> Path:
+    return home / RESTORE_OK_NAME
+
+
+def mark_restore_ok(home: Path) -> None:
+    """Arm uploads after a confirmed-empty pull or a successful apply."""
+    path = _restore_marker(home)
+    if path.is_symlink():
+        path.unlink()
+    path.write_text(RESTORE_OK_BODY)
+    try:
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        _log(f"could not chmod restore marker ({exc})")
+
+
+def clear_restore_ok(home: Path) -> None:
+    """Hold uploads until this boot's pull confirms remote state."""
+    path = _restore_marker(home)
+    if path.is_symlink() or path.exists():
+        path.unlink()
+
+
+def restore_ok(home: Path) -> bool:
+    path = _restore_marker(home)
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        return path.read_text() == RESTORE_OK_BODY
+    except OSError:
+        return False
+
+
 def pull() -> None:
     creds = _credentials()
     if creds is None:
@@ -350,11 +391,17 @@ def pull() -> None:
     home = _hermes_home()
     if home is None:
         return
+    try:
+        clear_restore_ok(home)
+    except OSError as exc:
+        _log(f"could not hold uploads ({exc}); not pulling")
+        return
     url, token = creds
     try:
         status, body = _request(url, token, None, "GET")
     except urllib.error.HTTPError as exc:
         if exc.code in (204, 404, 410):
+            mark_restore_ok(home)
             _log(f"pull {exc.code} (no snapshot yet)")
             return
         _log(f"pull failed: HTTP {exc.code}")
@@ -363,6 +410,7 @@ def pull() -> None:
         _log(f"pull failed: {type(exc).__name__}: {exc}")
         return
     if status in (204, 404, 410) or not body:
+        mark_restore_ok(home)
         _log(f"pull {status} (no snapshot yet)")
         return
     if status < 200 or status >= 300:
@@ -373,6 +421,7 @@ def pull() -> None:
     except Exception as exc:
         _log(f"pull apply failed: {type(exc).__name__}: {exc}")
         return
+    mark_restore_ok(home)
     _log(f"pull ok bytes={len(body)}")
 
 
@@ -382,6 +431,9 @@ def push() -> None:
         return
     home = _hermes_home()
     if home is None:
+        return
+    if not restore_ok(home):
+        _log("push skipped (snapshot restore did not succeed this boot)")
         return
     url, token = creds
     try:
@@ -413,6 +465,10 @@ def loop() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     if _credentials() is None:
+        return
+    home = _hermes_home()
+    if home is None or not restore_ok(home):
+        _log("push loop not started (snapshot restore did not succeed this boot)")
         return
     interval = _interval_seconds()
     _log(f"push loop every {interval}s")

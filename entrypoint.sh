@@ -262,9 +262,17 @@ fi
 
 # Interval push while Hermes is up. The loop exits on SIGTERM without pushing;
 # flush_memory sends the final snapshot after Hermes has stopped.
+# .memory-sync-ready exists only after this boot's pull confirmed an empty
+# snapshot or applied one. Without it, uploads would replace remote history
+# with whatever a fresh disk created during an outage.
 if [[ -n "${MEMORY_SYNC_URL:-}" && -n "${MEMORY_SYNC_TOKEN:-}" ]]; then
-  python3 "$APP_DIR/memory_sync.py" loop &
-  SYNC_PID=$!
+  if [[ -f "$HERMES_HOME/.memory-sync-ready" && ! -L "$HERMES_HOME/.memory-sync-ready" ]] \
+      && [[ "$(cat "$HERMES_HOME/.memory-sync-ready" 2>/dev/null || true)" == "ok" ]]; then
+    python3 "$APP_DIR/memory_sync.py" loop &
+    SYNC_PID=$!
+  else
+    echo "[entrypoint] memory sync uploads held (snapshot restore did not succeed)" >&2
+  fi
 fi
 
 # --external-supervisor: in-chat restart/update should exit so Render restarts the container.
