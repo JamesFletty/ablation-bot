@@ -11,6 +11,15 @@ HERMES_AUTH_JSON_B64
 # Optional (needed for /model uncensored and /model heretic; bot still starts without it):
 AZURE_LLM_KEY
 #
+# Optional durable memory. Both must be set, or sync stays off and the bot still starts.
+# MEMORY_SYNC_URL is the base (https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/hermes-sync,
+# trailing slash optional) OR the full snapshot URL (same path plus /snapshot).
+# The client GETs and PUTs {base}/snapshot with Authorization: Bearer MEMORY_SYNC_TOKEN.
+# Body: gzip tar, full replacement of memories/** and state.db (wal/shm only if a
+# SQLite backup was not possible). Do not commit a real token.
+MEMORY_SYNC_URL
+MEMORY_SYNC_TOKEN
+#
 # Optional (entrypoint builds this from RENDER_EXTERNAL_URL if unset):
 TELEGRAM_WEBHOOK_URL
 #
@@ -24,12 +33,16 @@ TELEGRAM_WEBHOOK_URL
 #   TELEGRAM_WEBHOOK_HOST  (default 127.0.0.1)
 #   HERMES_CONFIG_B64      (replace the baked config.yaml)
 #   MALLOC_ARENA_MAX       (default 2)
+#   MEMORY_SYNC_INTERVAL_SECONDS  (default 420, clamped to 60–3600)
 #
 # Notes:
 # - Never put these values in the GitHub repo or Dockerfile.
 # - TELEGRAM_WEBHOOK_SECRET: openssl rand -hex 32 (the print script will reuse or create one).
 # - HERMES_AUTH_JSON_B64: base64 of ~/.hermes/auth.json (Codex OAuth). If Codex login
 #   expires, re-run hermes login locally and re-export this var on Render.
+# - MEMORY_SYNC_TOKEN is the bearer token for the Azure hermes-sync endpoint. It stays
+#   in the process environment (entrypoint.sh does not copy it into ~/.hermes/.env).
+#   Sync is best-effort: a down endpoint or a 404 on first boot does not stop the bot.
 # - AZURE_LLM_KEY is the llama.cpp server API key on the Azure VM. entrypoint.sh writes it
 #   into ~/.hermes/.env (key_env: AZURE_LLM_KEY) and injects api_key into the runtime
 #   config.yaml only (not in git). Leave it unset and the

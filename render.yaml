@@ -17,6 +17,10 @@ services:
         sync: false
       - key: AZURE_LLM_KEY
         sync: false
+      - key: MEMORY_SYNC_URL
+        sync: false
+      - key: MEMORY_SYNC_TOKEN
+        sync: false
       - key: HERMES_AUTH_JSON_B64
         sync: false
       # Optional; entrypoint derives https://$RENDER_EXTERNAL_HOSTNAME/telegram if unset

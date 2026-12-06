@@ -67,8 +67,8 @@ RUN git clone --depth 1 --branch "${HERMES_REF}" \
     && rm -rf /tmp/hermes-build-home
 
 WORKDIR /app
-COPY config.yaml SOUL.md health_proxy.py entrypoint.sh /app/
-RUN chmod 755 /app/entrypoint.sh /app/health_proxy.py \
+COPY config.yaml SOUL.md health_proxy.py memory_sync.py entrypoint.sh /app/
+RUN chmod 755 /app/entrypoint.sh /app/health_proxy.py /app/memory_sync.py \
     && chown -R hermes:hermes /app
 
 # Runtime data dir must be owned by the non-root user *in the image*.
