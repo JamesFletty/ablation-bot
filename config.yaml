@@ -113,11 +113,15 @@ memory:
 agent:
   max_turns: 500
   reasoning_effort: medium
-  # Slim prompt: the long behavioural guidance blocks cost ~3k tokens/message on a CPU-only model.
-  tool_use_enforcement: false
-  execution_guidance: false
-  task_completion_guidance: false
-  parallel_tool_call_guidance: false
+  # Hermes v0.23.4 defaults. "auto" enables tool-use enforcement for gpt/qwen/etc.
+  # and execution guidance for qwen (the Azure models) as well as gpt/codex.
+  # Nemotron stays off those two blocks under "auto" (upstream measured no gain).
+  # The universal finish-the-job and parallel-tool blocks are on for every model.
+  # The previous slim config forced all four off.
+  tool_use_enforcement: auto
+  execution_guidance: auto
+  task_completion_guidance: true
+  parallel_tool_call_guidance: true
   service_tier: ""
   fast_auto_seconds: 60
   daybreak: false
@@ -142,12 +146,21 @@ auth:
   adopt_external_logins: true
   codex_login_flow: device_code
 
-# Slim toolset: the full hermes-telegram bundle sends ~29k chars (~9k tokens) of tool schemas
-# plus a skills index on every message. Only web + memory are kept (~2.3k tokens total prompt).
+# Telegram toolsets. hermes-telegram is the full CLI bundle (browser, computer-use,
+# kanban, image/tts, delegation, cron, ...) which is ~9k tokens of schema. Several of
+# those tools need Chromium, a desktop, extra model APIs, or a second agent process,
+# none of which fit this 512 MB image. This is the stable subset: research, files,
+# shell, memory, skills, recall, and planning. terminal.backend stays local.
 platform_toolsets:
   telegram:
     - web
     - memory
+    - file
+    - terminal
+    - skills
+    - session_search
+    - todo
+    - clarify
 
 max_concurrent_sessions: null
 group_sessions_per_user: true

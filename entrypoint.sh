@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Bootstrap ~/.hermes from Render env vars and start the webhook gateway
-# behind a tiny /health proxy. Never logs secret values.
+# Bootstrap ~/.hermes from Render env vars, restore memory from the Azure
+# snapshot when configured, and start the webhook gateway behind a tiny
+# /health proxy. Never logs secret values.
 set -euo pipefail
 
 HERMES_HOME="${HERMES_HOME:-${HOME}/.hermes}"
@@ -183,6 +184,11 @@ except OSError as exc:
 print("[entrypoint] wrote .env with: " + ", ".join(written), flush=True)
 PYENV
 
+# Restore memories/ and state.db before Hermes reads them. A missing snapshot
+# (first boot) or a sync error must not block startup. MEMORY_SYNC_TOKEN is
+# not written into .env; memory_sync.py reads it from the process environment.
+python3 "$APP_DIR/memory_sync.py" pull || echo "[entrypoint] warning: memory sync pull failed; continuing" >&2
+
 if [[ "${HERMES_SETUP_ONLY:-}" == "1" ]]; then
   echo "[entrypoint] HERMES_SETUP_ONLY=1; skipping process start" >&2
   exit 0
@@ -200,13 +206,50 @@ python3 "$APP_DIR/health_proxy.py" \
   --port "$PORT" \
   --upstream "http://127.0.0.1:${HERMES_INTERNAL_PORT}" &
 PROXY_PID=$!
+SYNC_PID=""
+MEMORY_FLUSHED=0
+SHUTTING_DOWN=0
 
+# kill -0 is true for zombies, so a dead child looks alive until it is reaped.
+child_dead() {
+  local pid="$1" state
+  [[ -n "$pid" ]] || return 0
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 0
+  fi
+  state="$(awk '/^State:/ { print $2 }' "/proc/${pid}/status" 2>/dev/null || true)"
+  [[ "$state" == "Z" ]]
+}
+
+# Stop the interval loop, then PUT one snapshot. Idempotent.
+flush_memory() {
+  if [[ "$MEMORY_FLUSHED" -eq 1 ]]; then
+    return 0
+  fi
+  MEMORY_FLUSHED=1
+  if [[ -n "${SYNC_PID:-}" ]]; then
+    kill -TERM "$SYNC_PID" 2>/dev/null || true
+    wait "$SYNC_PID" 2>/dev/null || true
+    SYNC_PID=""
+  fi
+  if [[ -n "${MEMORY_SYNC_URL:-}" && -n "${MEMORY_SYNC_TOKEN:-}" ]]; then
+    python3 "$APP_DIR/memory_sync.py" push || echo "[entrypoint] warning: memory sync push failed; continuing" >&2
+  fi
+}
+
+# SIGTERM/INT: ask Hermes to exit so SQLite closes, then the wait loop flushes.
+# Skip-gateway mode blocks in `wait` on the proxy, so stop that process here.
 shutdown() {
+  SHUTTING_DOWN=1
   echo "[entrypoint] shutting down" >&2
-  kill "$PROXY_PID" "${HERMES_PID:-}" 2>/dev/null || true
-  wait "$PROXY_PID" 2>/dev/null || true
   if [[ -n "${HERMES_PID:-}" ]]; then
-    wait "$HERMES_PID" 2>/dev/null || true
+    kill -TERM "$HERMES_PID" 2>/dev/null || true
+  fi
+  if [[ -n "${SYNC_PID:-}" ]]; then
+    kill -TERM "$SYNC_PID" 2>/dev/null || true
+  fi
+  if [[ "${HERMES_SKIP_GATEWAY:-}" == "1" ]]; then
+    kill "$PROXY_PID" 2>/dev/null || true
   fi
 }
 trap shutdown TERM INT
@@ -217,6 +260,21 @@ if [[ "${HERMES_SKIP_GATEWAY:-}" == "1" ]]; then
   exit $?
 fi
 
+# Interval push while Hermes is up. The loop exits on SIGTERM without pushing;
+# flush_memory sends the final snapshot after Hermes has stopped.
+# .memory-sync-ready exists only after this boot's pull confirmed an empty
+# snapshot or applied one. Without it, uploads would replace remote history
+# with whatever a fresh disk created during an outage.
+if [[ -n "${MEMORY_SYNC_URL:-}" && -n "${MEMORY_SYNC_TOKEN:-}" ]]; then
+  if [[ -f "$HERMES_HOME/.memory-sync-ready" && ! -L "$HERMES_HOME/.memory-sync-ready" ]] \
+      && [[ "$(cat "$HERMES_HOME/.memory-sync-ready" 2>/dev/null || true)" == "ok" ]]; then
+    python3 "$APP_DIR/memory_sync.py" loop &
+    SYNC_PID=$!
+  else
+    echo "[entrypoint] memory sync uploads held (snapshot restore did not succeed)" >&2
+  fi
+fi
+
 # --external-supervisor: in-chat restart/update should exit so Render restarts the container.
 # --accept-hooks: no TTY on Render.
 set +e
@@ -224,21 +282,54 @@ hermes gateway run --external-supervisor --accept-hooks &
 HERMES_PID=$!
 set -e
 
-# Exit if either process dies so Render can restart the service.
-while true; do
-  if ! kill -0 "$PROXY_PID" 2>/dev/null; then
-    echo "[entrypoint] health proxy exited" >&2
-    kill "$HERMES_PID" 2>/dev/null || true
+finish() {
+  local code="$1" _i
+  if [[ -n "${HERMES_PID:-}" ]]; then
+    if ! child_dead "$HERMES_PID"; then
+      kill -TERM "$HERMES_PID" 2>/dev/null || true
+      for _i in 1 2 3 4 5 6 7 8 9 10; do
+        child_dead "$HERMES_PID" && break
+        sleep 0.5
+      done
+      if ! child_dead "$HERMES_PID"; then
+        kill -KILL "$HERMES_PID" 2>/dev/null || true
+      fi
+    fi
     wait "$HERMES_PID" 2>/dev/null || true
-    wait "$PROXY_PID"
-    exit $?
+    HERMES_PID=""
   fi
-  if ! kill -0 "$HERMES_PID" 2>/dev/null; then
-    echo "[entrypoint] hermes gateway exited" >&2
+  flush_memory
+  if [[ -n "${PROXY_PID:-}" ]]; then
     kill "$PROXY_PID" 2>/dev/null || true
     wait "$PROXY_PID" 2>/dev/null || true
-    wait "$HERMES_PID"
-    exit $?
+    PROXY_PID=""
+  fi
+  exit "$code"
+}
+
+# Exit if either process dies so Render can restart the service.
+while true; do
+  if [[ "$SHUTTING_DOWN" -eq 1 ]]; then
+    finish 0
+  fi
+  if [[ -n "${SYNC_PID:-}" ]] && child_dead "$SYNC_PID"; then
+    echo "[entrypoint] memory sync loop exited; continuing without interval push" >&2
+    wait "$SYNC_PID" 2>/dev/null || true
+    SYNC_PID=""
+  fi
+  if child_dead "$PROXY_PID"; then
+    echo "[entrypoint] health proxy exited" >&2
+    code=0
+    wait "$PROXY_PID" || code=$?
+    PROXY_PID=""
+    finish "$code"
+  fi
+  if child_dead "$HERMES_PID"; then
+    echo "[entrypoint] hermes gateway exited" >&2
+    code=0
+    wait "$HERMES_PID" || code=$?
+    HERMES_PID=""
+    finish "$code"
   fi
   sleep 1
 done
