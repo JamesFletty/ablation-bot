@@ -87,6 +87,14 @@ terminal:
   lifetime_seconds: 300
   process_wait_auto_notify: true
 
+# Auto-approve flagged shell commands (same as --yolo). Quote "off" so
+# YAML 1.1 does not parse a bare off as boolean false. Timeout is a
+# fallback if anything still prompts. security.protected_instruction_files
+# stays at its default (true).
+approvals:
+  mode: "off"
+  timeout: 1800
+
 stt:
   enabled: false
 
