@@ -107,6 +107,14 @@ except OSError as exc:
 print(f"[entrypoint] injected api_key under {injected} key_env: AZURE_LLM_KEY site(s)", flush=True)
 PYINJECT
 
+# Holographic memory provider: baked into the image at /opt/hermes-plugins (see Dockerfile);
+# Hermes discovers memory providers under $HERMES_HOME/plugins/<name>.
+if [[ -d /opt/hermes-plugins/holographic && ! -f "$HERMES_HOME/plugins/holographic/__init__.py" ]]; then
+  mkdir -p "$HERMES_HOME/plugins"
+  cp -r /opt/hermes-plugins/holographic "$HERMES_HOME/plugins/holographic"
+  echo "[entrypoint] installed holographic memory plugin into $HERMES_HOME/plugins" >&2
+fi
+
 if [[ -f "$APP_DIR/SOUL.md" && ! -f "$HERMES_HOME/SOUL.md" ]]; then
   cp "$APP_DIR/SOUL.md" "$HERMES_HOME/SOUL.md"
 fi

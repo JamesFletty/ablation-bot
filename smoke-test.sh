@@ -98,12 +98,12 @@ assert vals["AZURE_LLM_KEY"] == "dummy-azure-llm-key-not-real"
 cfg = home.joinpath("config.yaml").read_text()
 assert "key_env: AZURE_LLM_KEY" in cfg
 injected = cfg.count('api_key: "dummy-azure-llm-key-not-real"')
-# azure-llm, azure-llm-fast, and aliases uncensored, heretic, fast, 4b, aurum.
-assert injected == 7, injected
+# azure-llm and aliases uncensored, heretic.
+assert injected == 3, injected
 assert "${AZURE_LLM_KEY}" not in cfg
 mode = stat.S_IMODE(home.joinpath("config.yaml").stat().st_mode)
 assert mode == 0o600, hex(mode)
-print("AZURE_LLM_KEY written when set; runtime api_key injected at 7 sites; config mode 600")
+print("AZURE_LLM_KEY written when set; runtime api_key injected at 3 sites; config mode 600")
 PYKEY
 
 echo "== 1c. trailing newline/CR on AZURE_LLM_KEY is stripped =="
@@ -610,8 +610,10 @@ assert "gpt-6-luna" in text
 assert "openai-codex" in text
 assert "providers:" in text
 assert "azure-llm:" in text
-assert "azure-llm-fast:" in text
-assert "aurum-4b" in text
+assert "azure-llm-fast" not in text
+assert "aurum-4b" not in text
+assert re.search(r"^  provider: holographic$", text, re.M)
+assert "db_path: $HERMES_HOME/memories/holographic.db" in text
 assert "qwen3-8b-heretic" in text
 assert "key_env: AZURE_LLM_KEY" in text
 assert "${AZURE_LLM_KEY}" not in text

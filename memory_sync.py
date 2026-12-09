@@ -6,7 +6,10 @@ trailing slash optional) or the full snapshot URL (path ending in /snapshot).
 GET and PUT use that snapshot URL with Authorization: Bearer MEMORY_SYNC_TOKEN.
 
 The body is a gzip-compressed tar and a full replacement of:
-  memories/**          (regular files; MEMORY.md and USER.md live here)
+  memories/**          (regular files; MEMORY.md and USER.md live here, and so does the
+                        Holographic provider's SQLite DB, memories/holographic.db; every
+                        *.db under memories/ is packed from a SQLite online backup, and its
+                        -wal/-shm/-journal sidecars are left out)
   state.db             (SQLite online backup when that succeeds)
   state.db-wal         (only if the backup could not be taken)
   state.db-shm         (only if the backup could not be taken)
@@ -39,6 +42,10 @@ from pathlib import Path
 MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 MAX_FILES = 5000
 DB_NAMES = ("state.db", "state.db-wal", "state.db-shm")
+# SQLite databases inside memories/ (Holographic: memories/holographic.db) are packed from an
+# online backup, never as raw bytes of a live WAL database.
+MEMORY_DB_SUFFIXES = (".db", ".sqlite", ".sqlite3")
+MEMORY_DB_SIDECARS = ("-wal", "-shm", "-journal")
 # Written only after a confirmed-empty or successfully applied pull. Push
 # refuses to run without it. Not included in the snapshot archive.
 RESTORE_OK_NAME = ".memory-sync-ready"
@@ -200,13 +207,40 @@ def build_archive(home: Path) -> bytes | None:
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
             memories = home / "memories"
             if memories.is_dir() and not memories.is_symlink():
-                for path in sorted(memories.rglob("*")):
-                    if not _regular_file(path):
+                all_files = sorted(p for p in memories.rglob("*") if _regular_file(p))
+                memory_dbs = {p for p in all_files if p.name.endswith(MEMORY_DB_SUFFIXES)}
+                backed_up: set[Path] = set()
+                for path in all_files:
+                    arcname = path.relative_to(home).as_posix()
+                    source = path
+                    if path in memory_dbs:
+                        # Same rule as state.db: copy sidecars first (a failed open can
+                        # unlink them), then take an online backup that includes the WAL.
+                        sidecars = []
+                        for suffix in MEMORY_DB_SIDECARS:
+                            side = path.with_name(path.name + suffix)
+                            if _regular_file(side):
+                                copied = Path(tmp) / f"{len(backed_up)}-{side.name}"
+                                shutil.copyfile(side, copied)
+                                sidecars.append((side, copied))
+                        snap = Path(tmp) / f"{len(backed_up)}-{path.name}"
+                        if _sqlite_backup(path, snap):
+                            source = snap
+                            backed_up.add(path)
+                        else:
+                            for side, copied in sidecars:
+                                if not account(copied.stat().st_size):
+                                    return None
+                                tar.add(copied, arcname=side.relative_to(home).as_posix(), recursive=False)
+                                added += 1
+                    elif any(path.name == d.name + s and path.parent == d.parent
+                             for d in memory_dbs for s in MEMORY_DB_SIDECARS):
+                        # Sidecar of a memories/ database: the backup (or the fallback above)
+                        # already covers it.
                         continue
-                    size = path.stat().st_size
-                    if not account(size):
+                    if not account(source.stat().st_size):
                         return None
-                    tar.add(path, arcname=path.relative_to(home).as_posix(), recursive=False)
+                    tar.add(source, arcname=arcname, recursive=False)
                     added += 1
                     if added > MAX_FILES:
                         _log(f"more than {MAX_FILES} memory files; not uploading")

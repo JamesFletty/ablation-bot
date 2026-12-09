@@ -42,11 +42,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG HERMES_REF=v0.23.4
+# Holographic memory provider: a Hermes catalog plugin (plugin-catalog/holographic.yaml in
+# v0.23.4, tier "community"), not part of the core tree. `hermes plugins install` cannot run in
+# this custom image ("packaged PM runtime is missing") and HERMES_DISABLE_LAZY_INSTALLS=1 blocks
+# runtime installs, so the exact catalog pin is fetched here. Its only extra dependency is numpy
+# (snowballstemmer is already in the Hermes lockfile); numpy is pinned to the lockfile version.
+ARG HOLOGRAPHIC_REPO=https://github.com/itpartypattaya/hermes-plugin-holographic.git
+ARG HOLOGRAPHIC_SHA=ed73195df846913d34f4aea54335718e56d841fb
 RUN git clone --depth 1 --branch "${HERMES_REF}" \
         https://github.com/NousResearch/hermes-agent.git /opt/hermes \
     && git -C /opt/hermes rev-parse HEAD >/opt/hermes/.hermes-commit \
     && git -C /opt/hermes describe --tags --always >/opt/hermes/.hermes-describe \
     && uv sync --extra telegram --frozen --python 3.14 --project /opt/hermes \
+    && uv pip install --python /opt/hermes/.venv/bin/python "numpy==2.5.4" \
+    && git init -q /tmp/holographic \
+    && git -C /tmp/holographic fetch -q --depth 1 "${HOLOGRAPHIC_REPO}" "${HOLOGRAPHIC_SHA}" \
+    && git -C /tmp/holographic checkout -q FETCH_HEAD \
+    && test "$(git -C /tmp/holographic rev-parse HEAD)" = "${HOLOGRAPHIC_SHA}" \
+    && rm -rf /tmp/holographic/.git /tmp/holographic/tests /tmp/holographic/tools \
+        /tmp/holographic/results /tmp/holographic/docs /tmp/holographic/diagram \
+    && mkdir -p /opt/hermes-plugins \
+    && mv /tmp/holographic /opt/hermes-plugins/holographic \
     && /opt/hermes/.venv/bin/python /opt/hermes/scripts/write_install_stamp.py \
         --output /opt/hermes/install-stamp.json \
         --commit "$(cat /opt/hermes/.hermes-commit)" \
@@ -61,7 +77,7 @@ RUN git clone --depth 1 --branch "${HERMES_REF}" \
     && apt-get purge -y git \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* \
-    && chmod -R a+rX /opt/hermes \
+    && chmod -R a+rX /opt/hermes /opt/hermes-plugins \
     && HOME=/tmp/hermes-build-home HERMES_HOME=/tmp/hermes-build-home/.hermes \
         /opt/hermes/.venv/bin/hermes --version \
     && rm -rf /tmp/hermes-build-home

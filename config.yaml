@@ -20,8 +20,7 @@ model:
 # openai-codex uses OAuth credentials from auth.json (HERMES_AUTH_JSON_B64).
 
 # Self-hosted uncensored models (llama.cpp on an Azure 4-vCPU VM, OpenAI-compatible).
-#   8B: Qwen3-8B-heretic  -> /v1     (alias qwen3-8b-heretic)   /model uncensored
-#   4B: Aurum-4B          -> /4b/v1  (alias aurum-4b)           /model fast
+#   Qwen4-35B-A3B-Heretic -> /v1     (alias qwen3-8b-heretic)   /model uncensored
 # Credential: key_env AZURE_LLM_KEY (no literal key in git). entrypoint.sh writes that Render
 # env var into ~/.hermes/.env and, when set, also injects api_key into this runtime copy only.
 # If AZURE_LLM_KEY is unset, the default OpenRouter model still works; /model uncensored will not.
@@ -31,14 +30,6 @@ providers:
     api_mode: chat_completions
     key_env: AZURE_LLM_KEY
     model: qwen3-8b-heretic
-    context_length: 65536
-    request_timeout_seconds: 1800
-    stale_timeout_seconds: 1800
-  azure-llm-fast:
-    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/4b/v1
-    api_mode: chat_completions
-    key_env: AZURE_LLM_KEY
-    model: aurum-4b
     context_length: 65536
     request_timeout_seconds: 1800
     stale_timeout_seconds: 1800
@@ -53,21 +44,6 @@ model_aliases:
     model: qwen3-8b-heretic
     provider: azure-llm
     base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/v1
-    key_env: AZURE_LLM_KEY
-  fast:
-    model: aurum-4b
-    provider: azure-llm-fast
-    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/4b/v1
-    key_env: AZURE_LLM_KEY
-  4b:
-    model: aurum-4b
-    provider: azure-llm-fast
-    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/4b/v1
-    key_env: AZURE_LLM_KEY
-  aurum:
-    model: aurum-4b
-    provider: azure-llm-fast
-    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/4b/v1
     key_env: AZURE_LLM_KEY
   nemotron:
     model: nvidia/nemotron-3-ultra-550b-a55b:free
@@ -111,12 +87,21 @@ display:
   skin: default
 
 memory:
+  provider: holographic
   memory_enabled: true
   user_profile_enabled: true
   prefetch_spill_enabled: false
   memory_char_limit: 2200
   user_char_limit: 1375
   nudge_interval: 10
+
+# Holographic memory (catalog plugin, installed in the Dockerfile at a pinned commit). Runs
+# alongside the built-in MEMORY.md / USER.md. Local SQLite only: no LLM, no embeddings, no
+# network (embeddings and rerank stay off). The DB lives under memories/ because
+# memory_sync.py snapshots that directory (and takes a safe SQLite backup of *.db files there).
+plugins:
+  hermes-memory-store:
+    db_path: $HERMES_HOME/memories/holographic.db
 
 agent:
   max_turns: 500
