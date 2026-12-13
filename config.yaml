@@ -20,7 +20,7 @@ model:
 # openai-codex uses OAuth credentials from auth.json (HERMES_AUTH_JSON_B64).
 
 # Self-hosted uncensored models (llama.cpp on an Azure 4-vCPU VM, OpenAI-compatible).
-#   Qwen4-35B-A3B-Heretic -> /v1     (alias qwen3-8b-heretic)   /model uncensored
+#   Qwen4-35B-A3B-Heretic -> /v1     (server id qwen3-8b-heretic, stale name)   /model uncensored | qwen4-35b | local
 # Credential: key_env AZURE_LLM_KEY (no literal key in git). entrypoint.sh writes that Render
 # env var into ~/.hermes/.env and, when set, also injects api_key into this runtime copy only.
 # If AZURE_LLM_KEY is unset, the default OpenRouter model still works; /model uncensored will not.
@@ -41,6 +41,18 @@ model_aliases:
     base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/v1
     key_env: AZURE_LLM_KEY
   heretic:
+    model: qwen3-8b-heretic
+    provider: azure-llm
+    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/v1
+    key_env: AZURE_LLM_KEY
+  # Accurate name for the local model (Dec 13, 2026). The server still reports the stale
+  # id qwen3-8b-heretic; renaming that needs a llama.cpp restart on llm2.
+  qwen4-35b:
+    model: qwen3-8b-heretic
+    provider: azure-llm
+    base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/v1
+    key_env: AZURE_LLM_KEY
+  local:
     model: qwen3-8b-heretic
     provider: azure-llm
     base_url: https://ablation-llm-jf.belgiumcentral.cloudapp.azure.com/v1
@@ -106,30 +118,42 @@ plugins:
 agent:
   max_turns: 500
   reasoning_effort: medium
-  # Hermes v0.23.4 defaults. "auto" enables tool-use enforcement for gpt/qwen/etc.
-  # and execution guidance for qwen (the Azure models) as well as gpt/codex.
-  # Nemotron stays off those two blocks under "auto" (upstream measured no gain).
-  # The universal finish-the-job and parallel-tool blocks are on for every model.
-  # The previous slim config forced all four off.
-  tool_use_enforcement: auto
-  execution_guidance: auto
-  task_completion_guidance: true
-  parallel_tool_call_guidance: true
+  # Slim prompt (Dec 13, 2026): these four guidance blocks cost ~1.6k tokens on every
+  # request. On the CPU-only Azure model that is ~1.5 minutes of prompt reading per cold turn.
+  tool_use_enforcement: false
+  execution_guidance: false
+  task_completion_guidance: false
+  parallel_tool_call_guidance: false
   service_tier: ""
   fast_auto_seconds: 60
   daybreak: false
 
+# Compression (Dec 13, 2026). Hermes v0.23.4 raises "threshold" to at least 0.75 for any
+# window under 512K, so the old 0.25 never fired before ~49k tokens. "threshold_tokens" is an
+# absolute cap applied after that floor: compression starts at 9,000 prompt tokens.
+# Local test (short chat turns): fixed prompt ~6.8k, steady state ~8.4k-9.0k, brief spikes
+# to ~9.6k-9.9k on the turn where a compaction lands.
 compression:
   enabled: true
   checkpoint_required: false
   progress_notices: false
   threshold: 0.25
-  target_ratio: 0.15
-  protect_last_n: 8
-  protect_first_n: 3
+  threshold_tokens: 9000
+  target_ratio: 0.10
+  protect_last_n: 4
+  protect_first_n: 0
   min_tail_user_messages: 1
   max_attempts: 3
   idle_compact_after_seconds: 300
+
+# Summaries are written by a free OpenRouter model instead of the slow local model, so
+# compaction does not occupy the single llama.cpp slot. Free-tier daily caps apply; if the
+# summary call fails Hermes falls back to its deterministic summary.
+auxiliary:
+  compression:
+    provider: openrouter
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
+    timeout: 300
 
 updates:
   check: false
@@ -150,7 +174,7 @@ platform_toolsets:
     - memory
     - file
     - terminal
-    - skills
+    # skills dropped Dec 13, 2026: the skills index + skill tools cost ~2.1k tokens per request.
     - session_search
     - todo
     - clarify
